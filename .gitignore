@@ -1,0 +1,10 @@
+# Exported backups and personal photos never go in the repo
+wardrobe-backup*.json
+*.backup.json
+backups/
+photos/
+*.jpg
+*.jpeg
+*.heic
+*.heif
+node_modules/
