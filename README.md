@@ -24,6 +24,9 @@ Offline use and installing need HTTPS (or localhost).
 
 When you change any file, bump `VERSION` in `sw.js` or devices keep the old copy.
 
+The public copy runs on GitHub Pages from `main` (Settings, Pages, Deploy from a branch, `/ (root)`).
+The site holds only the app: each person's wardrobe stays on their own device.
+
 ## As a private claude.ai artifact
 
 The same files run as an artifact, so phone and laptop share one wardrobe. `js/store.js` picks the
