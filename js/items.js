@@ -60,13 +60,15 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
     const fileInput = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', onchange: async e => {
       const f = e.target.files[0];
       if (!f) return;
-      try { newBlob = await shrink(f); } catch { return toast('That photo could not be read. Try a JPEG or PNG.'); }
+      problem.textContent = '';
+      try { newBlob = await shrink(f); } catch { problem.textContent = 'That photo could not be read. Try a JPEG or PNG.'; return; }
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       previewUrl = URL.createObjectURL(newBlob);
       photoLabel.textContent = 'Change photo';
       showPreview();
     } });
 
+    const problem = h('p', { class: 'problem', role: 'alert' });
     const basicWrap = h('div');
     const wornWrap = h('div');
     const wornSelect = () => wornWrap.replaceChildren(...d.category === 'formal'
@@ -102,6 +104,7 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
         text('Name', 'name'), text('Brand', 'brand'), text('Size', 'size'),
         text('Price paid (AUD)', 'price', { type: 'number', min: 0, step: '0.01', inputMode: 'decimal' }),
         field('Notes', h('textarea', { name: 'notes', rows: 3, maxLength: 500, value: d.notes ?? '', oninput: e => d.notes = e.target.value }))),
+      problem,
       h('div', { class: 'actions savebar' },
         queue?.left > 0 && button(`Save all ${queue.left + 1} like this`, () => save(true)),
         h('button', { type: 'submit', class: 'btn primary' }, queue?.left > 0 ? 'Save, next photo' : 'Save')));
@@ -118,7 +121,8 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
         await write({ items: [rec], photos: newBlob ? [{ id: rec.id, blob: newBlob }] : [] });
       } catch {
         saving = false;
-        return toast('Could not save. The device may be out of space.');
+        problem.textContent = 'Could not save. The device may be out of space.';
+        return;
       }
       persist();
       await loadPhotos();

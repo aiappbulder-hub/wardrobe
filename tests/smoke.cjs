@@ -112,7 +112,7 @@ const storedPhotos = page => page.evaluate(async () => {
   await page.getByRole('button', { name: 'Work chinos: worn today' }).waitFor();
   await page.getByRole('button', { name: 'Work chinos: worn today' }).click();
   await page.locator('.cardtext', { hasText: 'worn 1×' }).waitFor();
-  await page.getByRole('button', { name: 'Not worn in 6 months' }).click();
+  await page.getByRole('button', { name: 'Not worn 6 mo.' }).click();
   await page.getByRole('heading', { name: 'Nothing matches' }).waitFor();
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await page.locator('.cardmain').first().click();
@@ -121,6 +121,19 @@ const storedPhotos = page => page.evaluate(async () => {
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByText('Work chinos', { exact: true }).waitFor();
   step('wore today counts once a day, delete can be undone');
+
+  await tab('stuff');
+  await page.locator('[data-key="cat:accessories"]').click();
+  await page.locator('.empty button').click();
+  const photo = await testPhoto(page);
+  await page.locator('#choosePhotos').setInputFiles([photo, photo, photo]);
+  await sheet().getByText('Photo 1 of 3').waitFor();
+  await chip('colour', 'black');
+  await sheet().getByRole('button', { name: 'Save, next photo' }).click();
+  await sheet().getByText('Photo 2 of 3').waitFor();
+  await sheet().getByRole('button', { name: 'Save all 2 like this' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.card img.pic').length === 3);
+  step('several photos make several items');
 
   await tab('mix');
   await page.getByRole('button', { name: 'Shuffle' }).click();
@@ -172,8 +185,13 @@ const storedPhotos = page => page.evaluate(async () => {
   await sheet().getByRole('button', { name: 'Yes, replace' }).click();
   await page.getByText('Backup imported').waitFor();
   assert.deepEqual(await snapshot(), before);
+  await page.locator('#import').setInputFiles(file);
+  await sheet().getByRole('button', { name: 'Merge with what’s here' }).click();
+  await page.locator('dialog.sheet').waitFor({ state: 'detached' });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await snapshot(), before);
   fs.rmSync(path.dirname(file), { recursive: true });
-  step('export, wipe, import restores everything');
+  step('export, wipe, import restores everything; merging it again duplicates nothing');
 
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(() => navigator.serviceWorker.controller);

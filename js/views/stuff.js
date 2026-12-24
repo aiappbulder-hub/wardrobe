@@ -9,7 +9,7 @@ const f = { cat: 'shoes', colour: '', condition: '', stale: false };
 const date = s => new Date(`${s}T12:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
 
 function details(item) {
-  const rows = [['Category', catName(item.category)], ['Colour', colour(item.colour)?.[0]], ['Age', ageText(item)],
+  const rows = [['Category', catName(item.category)], ['Colour', colour(item.colour)?.[0].replace(/^./, c => c.toUpperCase())], ['Age', ageText(item)],
     ['Condition', CONDITIONS.find(x => x[0] === item.condition)?.[1]], ['Brand', item.brand], ['Size', item.size],
     ['Price', item.price != null && `$${item.price}`], ['Worn', item.wears ? `${item.wears} time${item.wears > 1 ? 's' : ''}, last ${date(item.lastWorn)}` : 'Not logged yet'],
     ['Notes', item.notes]];
@@ -67,9 +67,9 @@ export default async function stuff() {
     await backupBanner(items),
     nav,
     items.length > 0 && h('div', { class: 'filters' },
-      select([['', 'Any colour'], ...COLOURS.map(c => [c[0], c[0][0].toUpperCase() + c[0].slice(1)])], f.colour, v => set('colour', v), { 'aria-label': 'Filter by colour', 'data-key': 'fcolour' }),
-      select([['', 'Any condition'], ...CONDITIONS], f.condition, v => set('condition', v), { 'aria-label': 'Filter by condition', 'data-key': 'fcond' }),
-      h('button', { type: 'button', class: 'toggle', 'aria-pressed': String(f.stale), 'data-key': 'fstale', onclick: () => set('stale', !f.stale) }, 'Not worn in 6 months')),
+      select([['', 'Colour'], ...COLOURS.map(c => [c[0], c[0][0].toUpperCase() + c[0].slice(1)])], f.colour, v => set('colour', v), { 'aria-label': 'Filter by colour', 'data-key': 'fcolour' }),
+      select([['', 'Condition'], ...CONDITIONS], f.condition, v => set('condition', v), { 'aria-label': 'Filter by condition', 'data-key': 'fcond' }),
+      h('button', { type: 'button', class: 'toggle', 'aria-pressed': String(f.stale), 'data-key': 'fstale', onclick: () => set('stale', !f.stale) }, 'Not worn 6 mo.')),
     shown.length ? h('ul', { class: 'grid' }, shown.map(card))
       : filtered ? empty('Nothing matches', f.stale ? 'Nothing here has gone six months unworn. Items never logged count from the day you added them.' : 'Try loosening the filters.',
           button('Clear filters', () => { Object.assign(f, { colour: '', condition: '', stale: false }); refresh(); }))
