@@ -68,7 +68,7 @@ export function sheet(title, body, { onclose } = {}) {
   const close = () => dlg.close();
   const content = h('div', { class: 'sheetbody' }, body);
   dlg.append(h('div', { class: 'sheethead' }, h('h2', {}, title), iconButton('close', 'Close', close)), content);
-  dlg.addEventListener('close', () => { dlg.remove(); onclose?.(); if (opener?.isConnected) opener.focus(); });
+  dlg.addEventListener('close', () => { const t = dlg.querySelector('#toast'); if (t) document.body.append(t); dlg.remove(); onclose?.(); if (opener?.isConnected) opener.focus(); });
   dlg.addEventListener('click', e => { if (e.target === dlg) close(); });
   document.body.append(dlg);
   dlg.showModal();
@@ -89,6 +89,8 @@ let timer;
 export function toast(message, undo) {
   const box = document.getElementById('toast');
   const hide = () => box.replaceChildren();
+  // Inside the open sheet, or the message would sit behind its backdrop.
+  ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(box);
   clearTimeout(timer);
   box.replaceChildren(h('div', { class: 'toast' }, h('span', {}, message),
     undo && button('Undo', async () => { hide(); await undo(); }, 'ghost')));

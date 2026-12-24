@@ -1,6 +1,6 @@
 // Item model, add/edit form, delete and wear logging.
 import { CATEGORIES, COLOURS, CONDITIONS, ABOUT_AGES, BASICS, catName } from './data.js';
-import { del, get, write, newId, persist } from './store.js';
+import { del, get, write, patch, newId, persist } from './store.js';
 import { h, button, chips, field, select, sheet, toast, icon, refresh, ask } from './ui.js';
 import { shrink, picture, loadPhotos } from './photo.js';
 
@@ -19,24 +19,37 @@ export function ageText(item) {
 export const itemName = i => i.name || [i.colour !== 'multi' && i.colour, i.brand, catName(i.category).toLowerCase()]
   .filter(Boolean).join(' ').replace(/^./, c => c.toUpperCase());
 // Items never logged count from the day they were added.
+export const FITS = [['tight', 'Too tight'], ['right', 'Just right'], ['loose', 'Too loose']];
+export const badFit = item => item.fit === 'tight' || item.fit === 'loose';
 export const stale = item => Date.now() - new Date(item.lastWorn ? `${item.lastWorn}T12:00` : item.created) > 182 * 864e5;
 
 export async function wear(items) {
   const day = today();
   const fresh = items.filter(i => i.lastWorn !== day);
   if (!fresh.length) return toast('Already logged for today');
-  const before = fresh.map(i => ({ ...i }));
-  await write({ items: fresh.map(i => ({ ...i, lastWorn: day, wears: (i.wears || 0) + 1, updated: Date.now() })) });
+  for (const i of fresh) await patch('items', i.id, r => { r.lastWorn = day; r.wears = (r.wears || 0) + 1; r.updated = Date.now(); });
   await refresh();
-  toast(fresh.length === 1 ? `Worn today: ${itemName(fresh[0])}` : `Logged ${fresh.length} items as worn today`,
-    async () => { await write({ items: before }); refresh(); });
+  toast(fresh.length === 1 ? `Worn today: ${itemName(fresh[0])}` : `Logged ${fresh.length} items as worn today`, async () => {
+    for (const i of fresh) await patch('items', i.id, r => { r.lastWorn = i.lastWorn ?? null; r.wears = i.wears || 0; r.updated = Date.now(); });
+    refresh();
+  });
 }
+export async function setWash(item, wash) {
+  await patch('items', item.id, r => { r.wash = wash; r.updated = Date.now(); });
+  await refresh();
+  toast(wash ? `In the wash: ${itemName(item)}` : `Clean again: ${itemName(item)}`);
+}
+
+// What an open form holds, so a page update can put it back.
+let draft = null;
+export const openDraft = () => draft;
 
 export async function removeItem(item) {
   const photo = await get('photos', item.id);
   await del('items', item.id);
   await del('photos', item.id);
   await refresh();
+  // The photo record still names its stored file, so writing it back restores it.
   toast(`Deleted ${itemName(item)}`, async () => {
     await write({ items: [item], photos: photo ? [photo] : [] });
     await loadPhotos();
@@ -45,12 +58,22 @@ export async function removeItem(item) {
 }
 
 // Opens the form. blob = new photo; preset = defaults. Resolves to the saved item, {rest, item} or null.
-export function itemForm({ item, blob, preset = {}, queue } = {}) {
+export function itemForm({ item, blob, preset = {}, queue, edits } = {}) {
   return new Promise(resolve => {
     let result = null;
     let newBlob = blob || null;
     let previewUrl = newBlob && URL.createObjectURL(newBlob);
-    const d = { category: 'shoes', condition: 'good', colour: '', ...preset, ...item };
+    const original = { category: 'shoes', condition: 'good', colour: '', ...preset, ...item };
+    const d = { ...original, ...edits };
+    const id = item?.id || newId(); // fixed, so trying again never makes a second copy
+    draft = { itemId: item?.id, d, photo: null, left: queue?.left || 0 };
+    const keepPhoto = () => {
+      if (!newBlob || !globalThis.claude?.hot) return;
+      const r = new FileReader();
+      r.onload = () => { if (draft?.d === d) draft.photo = r.result; };
+      r.readAsDataURL(newBlob);
+    };
+    keepPhoto();
 
     const preview = h('div', { class: 'preview' });
     const showPreview = () => preview.replaceChildren(previewUrl ? h('img', { class: 'pic', src: previewUrl, alt: 'Photo of this item' })
@@ -65,6 +88,7 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       previewUrl = URL.createObjectURL(newBlob);
       photoLabel.textContent = 'Change photo';
+      keepPhoto();
       showPreview();
     } });
 
@@ -99,6 +123,7 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
       field('Or the month you bought it', monthInput),
       item?.bought && h('p', { class: 'hint' }, `Currently: ${ageText(item)}`),
       chips('Condition', 'condition', CONDITIONS, d.condition, v => d.condition = v),
+      chips('Fit', 'fit', FITS, d.fit, v => d.fit = v),
       basicWrap, wornWrap,
       h('details', { open: !!(d.name || d.brand || d.size || d.price || d.notes) }, h('summary', {}, 'Name, brand, size, price, notes'),
         text('Name', 'name'), text('Brand', 'brand'), text('Size', 'size'),
@@ -114,14 +139,22 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
     async function save(rest) {
       if (saving) return;
       saving = true;
-      const rec = { ...d, id: item?.id || newId(), created: item?.created || new Date().toISOString(), updated: Date.now() };
+      const rec = { ...d, id, created: item?.created || new Date().toISOString(), updated: Date.now() };
       rec.price = rec.price === '' || rec.price == null ? null : Math.max(0, Number(rec.price)) || 0;
-      if (rec.condition !== 'replace') delete rec.replaced;
+      // Editing changes only the fields touched here, on top of whatever is saved now.
+      const tidy = r => {
+        if (rec.condition !== original.condition || rec.fit !== original.fit) delete r.replaced;
+        return r;
+      };
+      const changed = Object.keys(rec).filter(k => rec[k] !== item?.[k]);
+      problem.textContent = '';
       try {
-        await write({ items: [rec], photos: newBlob ? [{ id: rec.id, blob: newBlob }] : [] });
+        if (newBlob) await write({ photos: [{ id, blob: newBlob }] });
+        if (item) await patch('items', id, r => { for (const k of changed) r[k] = rec[k]; tidy(r); }, tidy({ ...rec }));
+        else await write({ items: [rec] });
       } catch {
         saving = false;
-        problem.textContent = 'Could not save. The device may be out of space.';
+        problem.textContent = 'Couldn’t save, try again. What you entered is still here.';
         return;
       }
       persist();
@@ -131,14 +164,14 @@ export function itemForm({ item, blob, preset = {}, queue } = {}) {
     }
 
     const title = item ? 'Edit item' : queue?.total > 1 ? `Photo ${queue.total - queue.left} of ${queue.total}` : 'New item';
-    const s = sheet(title, form, { onclose: () => { if (previewUrl) URL.revokeObjectURL(previewUrl); refresh(); resolve(result); } });
+    const s = sheet(title, form, { onclose: () => { draft = null; if (previewUrl) URL.revokeObjectURL(previewUrl); refresh(); resolve(result); } });
   });
 }
 
 // Several photos make several items. Resolves to the number saved.
 export async function addFromFiles(files, preset) {
   const list = [...files];
-  let saved = 0;
+  let saved = 0, failed = 0;
   for (let i = 0; i < list.length; i++) {
     let blob;
     try { blob = await shrink(list[i]); } catch { toast(`Skipped a photo that could not be read (${i + 1} of ${list.length})`); continue; }
@@ -156,7 +189,9 @@ export async function addFromFiles(files, preset) {
           const rid = newId();
           await write({ items: [{ ...shared, id: rid, created: new Date().toISOString(), updated: Date.now() }], photos: [{ id: rid, blob: b }] });
           saved++;
-        } catch { toast('Skipped a photo that could not be read'); }
+        } catch {
+          failed++;
+        }
       }
       await loadPhotos();
       await refresh();
@@ -164,7 +199,8 @@ export async function addFromFiles(files, preset) {
     }
     preset = { ...preset, category: out.category };
   }
-  if (saved) toast(saved === 1 ? 'Saved' : `Saved ${saved} items`);
+  if (failed) await ask('Some photos were not saved', `Saved ${saved}. ${failed} could not be saved: add ${failed === 1 ? 'that photo' : 'those photos'} again.`, [['ok', 'OK', 'primary']]);
+  else if (saved) toast(saved === 1 ? 'Saved' : `Saved ${saved} items`);
   return saved;
 }
 

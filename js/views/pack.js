@@ -1,4 +1,4 @@
-import { all, get, put, del, newId } from '../store.js';
+import { all, get, put, del, patch, newId } from '../store.js';
 import { TEMPLATES, GROUPS, SLOTS, qtyFor } from '../data.js';
 import { h, button, iconButton, select, sheet, ask, field, toast, refresh, icon } from '../ui.js';
 import { picture } from '../photo.js';
@@ -6,14 +6,14 @@ import { itemName } from '../items.js';
 import { outfitName } from './mix.js';
 
 const line = (name, group, rule, nights) => ({ id: newId(), name, group, rule, qty: qtyFor(rule, nights), packed: false });
-const save = list => put('lists', { ...list, updated: Date.now() });
+const update = (id, fn) => patch('lists', id, l => { fn(l); l.updated = Date.now(); });
 const nightsText = n => n === 0 ? 'no overnight' : `${n} night${n > 1 ? 's' : ''}`;
 
 async function createList(t) {
   const list = { id: newId(), name: t.name, nights: t.nights, created: Date.now(),
-    lines: t.lines.map(([name, group, rule, itemId]) => ({ ...line(name, group, rule, t.nights), ...(itemId ? { itemId } : {}) })) };
-  await save(list);
-  location.hash = `#pack/${list.id}`;
+    lines: t.lines.map(l => Array.isArray(l) ? { name: l[0], group: l[1], rule: l[2], itemId: l[3] } : l).map(({ name, group, rule, itemId }) => ({ ...line(name, group, rule, t.nights), ...(itemId ? { itemId } : {}) })) };
+  await put('lists', { ...list, updated: Date.now() });
+  location.hash = `#pack-${list.id}`;
 }
 
 // Quantities follow the nights unless they were changed by hand (fixed).
@@ -43,9 +43,8 @@ async function pickItems(list) {
     h('h3', {}, 'Items'),
     free.length ? h('ul', { class: 'picker' }, rows) : h('p', { class: 'hint' }, 'Everything is already on this list.'),
     h('div', { class: 'actions savebar' }, button('Add to list', async () => {
-      const fresh = await get('lists', list.id);
-      for (const i of free) if (boxes.get(i.id).checked) fresh.lines.push({ ...line(itemName(i), 'Clothes', 1, fresh.nights), fixed: true, itemId: i.id });
-      await save(fresh);
+      const added = free.filter(i => boxes.get(i.id).checked).map(i => ({ ...line(itemName(i), 'Clothes', 1, 0), fixed: true, itemId: i.id }));
+      await update(list.id, f => f.lines.push(...added));
       s.close();
     }, 'primary')),
   ], { onclose: refresh });
@@ -53,25 +52,26 @@ async function pickItems(list) {
 
 async function detail(list) {
   const items = new Map((await all('items')).map(i => [i.id, i]));
-  const change = async fn => { fn(); await save(list); refresh(); };
-  const amend = async fn => { const fresh = await get('lists', list.id); fn(fresh); await save(fresh); refresh(); };
+  // Every change is applied to the latest saved copy, finding lines by id.
+  const change = async fn => { await update(list.id, fn); refresh(); };
+  const changeLine = (l, fn) => change(f => { const x = f.lines.find(y => y.id === l.id); if (x) fn(x); });
   const packed = list.lines.filter(l => l.packed).length;
   const nameIn = h('input', { type: 'text', maxLength: 80, placeholder: 'Add something…', 'aria-label': 'New packing item', autocomplete: 'off', 'data-key': 'newline' });
   let group = 'Essentials';
 
   const row = l => h('li', { class: `packrow ${l.packed ? 'packed' : ''}`, 'data-name': l.name },
     h('label', {},
-      h('input', { type: 'checkbox', class: 'tick', checked: l.packed, 'data-key': `pk:${l.id}`, onchange: e => change(() => l.packed = e.target.checked) }),
+      h('input', { type: 'checkbox', class: 'tick', checked: l.packed, 'data-key': `pk:${l.id}`, onchange: e => changeLine(l, x => x.packed = e.target.checked) }),
       l.itemId && picture(items.get(l.itemId)),
       h('span', {}, l.name)),
     h('div', { class: 'stepper', role: 'group', 'aria-label': `Quantity of ${l.name}` },
-      iconButton('minus', `Fewer ${l.name}`, () => change(() => { l.qty--; l.fixed = true; }), '', { disabled: l.qty <= 1, 'data-key': `m:${l.id}` }),
+      iconButton('minus', `Fewer ${l.name}`, () => changeLine(l, x => { x.qty = Math.max(1, x.qty - 1); x.fixed = true; }), '', { disabled: l.qty <= 1, 'data-key': `m:${l.id}` }),
       h('output', {}, String(l.qty)),
-      iconButton('plus', `More ${l.name}`, () => change(() => { l.qty++; l.fixed = true; }), '', { 'data-key': `p:${l.id}` })),
+      iconButton('plus', `More ${l.name}`, () => changeLine(l, x => { x.qty++; x.fixed = true; }), '', { 'data-key': `p:${l.id}` })),
     iconButton('close', `Remove ${l.name}`, async () => {
       const at = list.lines.indexOf(l);
-      await change(() => list.lines.splice(at, 1));
-      toast(`Removed ${l.name}`, () => amend(f => f.lines.splice(at, 0, l)));
+      await change(f => { f.lines = f.lines.filter(x => x.id !== l.id); });
+      toast(`Removed ${l.name}`, () => change(f => f.lines.splice(at, 0, l)));
     }, 'quiet'));
 
   return [
@@ -82,33 +82,40 @@ async function detail(list) {
       h('progress', { max: list.lines.length || 1, value: packed, 'aria-label': 'Packed' }),
       h('div', { class: 'line nights' }, h('label', { htmlFor: 'nights' }, 'Nights'),
         h('div', { class: 'stepper' },
-          iconButton('minus', 'One night less', () => change(() => setNights(list, list.nights - 1)), '', { disabled: list.nights <= 0, 'data-key': 'n-' }),
-          h('input', { id: 'nights', type: 'number', min: 0, max: 60, inputMode: 'numeric', value: list.nights, 'data-key': 'nights', onchange: e => change(() => setNights(list, Number(e.target.value))) }),
-          iconButton('plus', 'One night more', () => change(() => setNights(list, list.nights + 1)), '', { 'data-key': 'n+' })))),
+          iconButton('minus', 'One night less', () => change(f => setNights(f, f.nights - 1)), '', { disabled: list.nights <= 0, 'data-key': 'n-' }),
+          h('input', { id: 'nights', type: 'number', min: 0, max: 60, inputMode: 'numeric', value: list.nights, 'data-key': 'nights', onchange: e => change(f => setNights(f, Number(e.target.value))) }),
+          iconButton('plus', 'One night more', () => change(f => setNights(f, f.nights + 1)), '', { 'data-key': 'n+' })))),
     GROUPS.map(g => {
       const lines = list.lines.filter(l => l.group === g);
       return lines.length > 0 && h('section', {}, h('h2', {}, g), h('ul', { class: 'rows' }, lines.map(row)));
     }),
-    h('form', { class: 'addline', onsubmit: e => {
+    h('form', { class: 'addline', onsubmit: async e => {
       e.preventDefault();
       const name = nameIn.value.trim();
       if (!name) return;
+      const added = { ...line(name, group, 1, list.nights), fixed: true };
+      await update(list.id, f => f.lines.push(added));
       nameIn.value = '';
-      change(() => list.lines.push({ ...line(name, group, 1, list.nights), fixed: true }));
+      refresh();
     } }, nameIn, select(GROUPS.map(g => [g, g]), group, v => group = v, { 'aria-label': 'Group' }), h('button', { type: 'submit', class: 'btn' }, 'Add')),
     h('div', { class: 'actions wrap' },
       button('From my wardrobe', () => pickItems(list), 'primary'),
       button('Untick all', () => {
-        const before = list.lines.map(l => l.packed);
-        change(() => list.lines.forEach(l => l.packed = false));
-        toast('All unticked', () => amend(f => f.lines.forEach((l, i) => l.packed = before[i])));
+        const before = new Set(list.lines.filter(l => l.packed).map(l => l.id));
+        change(f => f.lines.forEach(l => l.packed = false)).then(() =>
+          toast('All unticked', () => change(f => f.lines.forEach(l => l.packed = before.has(l.id)))));
       }),
       button('Save as template', async () => {
         const input = h('input', { type: 'text', maxLength: 60, value: `My ${list.name.toLowerCase()}` });
-        if (!await ask('Save as template', '', [['ok', 'Save', 'primary']], field('Template name', input)) || !input.value.trim()) return;
-        await put('templates', { id: newId(), name: input.value.trim(), nights: list.nights, updated: Date.now(),
-          lines: list.lines.map(l => [l.name, l.group, l.fixed ? l.qty : l.rule, l.itemId || null]) });
-        toast('Template saved');
+        const id = newId();
+        let message = '';
+        while (await ask('Save as template', message, [['ok', 'Save', 'primary']], field('Template name', input)) && input.value.trim()) {
+          try {
+            await put('templates', { id, name: input.value.trim(), nights: list.nights, updated: Date.now(),
+              lines: list.lines.map(l => ({ name: l.name, group: l.group, rule: l.fixed ? l.qty : l.rule, itemId: l.itemId || null })) });
+            return toast('Template saved');
+          } catch { message = 'Couldn’t save, try again.'; }
+        }
       }),
       button('Delete list', async () => {
         await del('lists', list.id);
@@ -131,7 +138,7 @@ export default async function pack(id) {
     }, 'quiet'));
   return [
     lists.length > 0 && h('section', {}, h('h2', {}, 'Your lists'), h('ul', { class: 'rows' }, lists.sort((a, b) => b.created - a.created).map(l => h('li', {},
-      h('a', { class: 'rowmain', href: `#pack/${l.id}` }, h('span', {}, l.name, h('small', {}, nightsText(l.nights))),
+      h('a', { class: 'rowmain', href: `#pack-${l.id}` }, h('span', {}, l.name, h('small', {}, nightsText(l.nights))),
         h('span', { class: 'tally' }, `${l.lines.filter(x => x.packed).length} / ${l.lines.length}`)))))),
     h('section', {}, h('h2', {}, 'Start a list'), h('p', { class: 'hint' }, 'Quantities follow the number of nights, which you can change.'),
       h('ul', { class: 'tiles' }, TEMPLATES.map(t => tile(t)))),

@@ -1,4 +1,4 @@
-import { all, put } from '../store.js';
+import { all, patch } from '../store.js';
 import { BASICS, basicCategoryName } from '../data.js';
 import { h, button, iconButton, sheet, refresh, icon, toast } from '../ui.js';
 import { picture } from '../photo.js';
@@ -15,7 +15,7 @@ export async function basicsState() {
   });
 }
 export const saveBasic = (b, changes) =>
-  put('basics', { id: b.id, target: b.target, hidden: b.hidden, count: b.countOnly ? b.have : 0, updated: Date.now(), ...changes });
+  patch('basics', b.id, r => Object.assign(r, changes, { updated: Date.now() }), { id: b.id });
 
 const stepper = (label, value, onset, key) => h('div', { class: 'stepper', role: 'group', 'aria-label': label },
   iconButton('minus', `Less: ${label}`, () => onset(Math.max(0, value - 1)), '', { disabled: value <= 0, 'data-key': `${key}-` }),
@@ -26,7 +26,7 @@ async function manage(b) {
   const items = await all('items');
   const change = async c => { await saveBasic(b, c); Object.assign(b, c); };
   const linkable = items.filter(i => i.category === b.category && i.basic !== b.id);
-  const link = async (item, basic) => { await put('items', { ...item, basic, ...(basic && b.wornAs ? { wornAs: b.wornAs } : {}), updated: Date.now() }); s.close(); };
+  const link = async (item, basic) => { await patch('items', item.id, r => Object.assign(r, { basic, updated: Date.now() }, basic && b.wornAs ? { wornAs: b.wornAs } : {})); s.close(); };
   const row = (i, text, fn) => h('li', {}, picture(i), h('span', {}, itemName(i)), button(text, fn, 'small', { 'aria-label': `${text} ${itemName(i)}` }));
   const target = h('div');
   const drawTarget = () => target.replaceChildren(stepper('Target', b.target, async v => { await change({ target: v }); drawTarget(); }, 'target'));

@@ -1,10 +1,11 @@
 // One-file export and validated import, photos included.
-import { all, write, getMeta, setMeta, STORES } from './store.js';
+import { all, write, get, setMeta, photoBlob, downloader, remote, STORES } from './store.js';
 import { CATEGORIES } from './data.js';
 import { forgetPhotos, loadPhotos } from './photo.js';
 import { today } from './items.js';
+import { toast } from './ui.js';
 
-const LOCAL_META = ['lastBackup', 'snooze', 'theme']; // stays with the device, not the file
+const LOCAL_META = ['lastBackup', 'snooze']; // about this copy, not part of the file
 const toDataURL = blob => new Promise((res, rej) => {
   const r = new FileReader();
   r.onload = () => res(r.result);
@@ -16,20 +17,35 @@ export async function makeBackup() {
   const data = {};
   for (const s of STORES) data[s] = await all(s);
   data.meta = data.meta.filter(m => !LOCAL_META.includes(m.id));
-  data.photos = await Promise.all(data.photos.map(async p => ({ id: p.id, data: await toDataURL(p.blob) })));
+  const photos = [];
+  for (const p of data.photos) photos.push({ id: p.id, data: await toDataURL(await photoBlob(p)) });
+  data.photos = photos;
   return new Blob([JSON.stringify({ app: 'wardrobe', version: 1, exported: new Date().toISOString(), data })], { type: 'application/json' });
 }
 
+export const canExport = () => !remote || !!downloader();
+// Resolves true once the file has been handed over, false if the person said no.
 export async function exportBackup() {
-  const url = URL.createObjectURL(await makeBackup());
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `wardrobe-backup-${today()}.json`;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  try {
+    const blob = await makeBackup();
+    const filename = `wardrobe-backup-${today()}.json`;
+    if (remote) await downloader().save({ filename, data: blob });
+    else {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+  } catch (e) {
+    if (e?.code !== 'declined') toast(e?.code === 'host_unavailable' ? 'This app can’t save files. Open the page in a browser.' : 'Couldn’t export, try again');
+    return false;
+  }
   await setMeta('lastBackup', Date.now());
+  return true;
 }
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -67,8 +83,8 @@ export async function restore(data, mode) {
   if (mode === 'replace') {
     const keep = [];
     for (const id of LOCAL_META) {
-      const value = await getMeta(id);
-      if (value !== undefined) keep.push({ id, value });
+      const record = await get('meta', id);
+      if (record) keep.push(record);
     }
     await write({ ...data, meta: [...data.meta, ...keep] }, { clear: true });
   } else {

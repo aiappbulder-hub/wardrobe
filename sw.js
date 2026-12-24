@@ -1,5 +1,5 @@
 // Bump VERSION on every change, otherwise devices keep the old files.
-const VERSION = 'wardrobe-v2';
+const VERSION = 'wardrobe-v3';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/data.js', 'js/ui.js', 'js/photo.js', 'js/items.js', 'js/backup.js',

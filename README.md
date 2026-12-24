@@ -7,8 +7,8 @@ mix outfits and pack for trips. Plain HTML, CSS and JavaScript: no build, no acc
 
 - **Stuff**: photos by category with colour, age, condition, "wore it today" and filters.
 - **Basics**: a starter wardrobe with target counts you can change.
-- **Shop**: built from items marked *Replace*, unmet basics and your own entries.
-- **Mix**: swipe or shuffle outfits and save the good ones.
+- **Shop**: built from items marked *Replace*, ones that fit badly, unmet basics (grouped, closed) and your own entries.
+- **Mix**: swipe or shuffle outfits and save the good ones. Items marked *In the wash* are left out.
 - **Pack**: trip checklists that scale with the number of nights.
 - **Settings** (top right): backup, restore, theme.
 
@@ -24,7 +24,18 @@ Offline use and installing need HTTPS (or localhost).
 
 When you change any file, bump `VERSION` in `sw.js` or devices keep the old copy.
 
-## Where your data lives
+## As a private claude.ai artifact
+
+The same files run as an artifact, so phone and laptop share one wardrobe. `js/store.js` picks the
+backend at start-up. Publish `index.html`, `css/` and `js/` (not `sw.js`, the manifest, icons or tests)
+with these capabilities, which let only the owner read or write records:
+
+    {"db": {"rules": [{"path": "", "read": "owner", "write": "owner"}]}, "assets": {}, "downloads": true}
+
+Records are in the artifact's database and photos in its asset storage. Anyone you share the page with
+could load a photo if they had its link, so keep it unshared. To move from the browser version, export there and import here.
+
+## Where your data lives (in the browser version)
 
 Everything, photos included, is stored in the browser's IndexedDB **on that one device**. Nothing is uploaded.
 Photos are shrunk to about 1000 px and re-encoded, which strips location and camera details.

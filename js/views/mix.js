@@ -46,7 +46,8 @@ function slot([id, label], pool, byId) {
 export default async function mix() {
   const [items, outfits] = await Promise.all([all('items'), all('outfits')]);
   const byId = new Map(items.map(i => [i.id, i]));
-  const pools = Object.fromEntries(SLOTS.map(([s]) => [s, items.filter(i => slotOf(i) === s)]));
+  const pools = Object.fromEntries(SLOTS.map(([s]) => [s, items.filter(i => slotOf(i) === s && !i.wash)]));
+  const washing = items.filter(i => i.wash && slotOf(i)).length;
   const missing = SLOTS.filter(([s]) => s !== 'layer' && !pools[s].length);
   for (const [s] of SLOTS) if (!pools[s].some(i => i.id === pick[s]) && !(s === 'layer' && pick[s] === '')) pick[s] = s === 'layer' ? '' : pools[s][0]?.id || null;
 
@@ -66,7 +67,7 @@ export default async function mix() {
   })));
 
   if (missing.length) return [
-    empty('Not quite enough to mix yet', `Add at least one top, one bottom and one pair of shoes. Still needed: ${missing.map(m => m[1].toLowerCase()).join(', ')}.`,
+    empty('Not quite enough to mix yet', `Add at least one top, one bottom and one pair of shoes. Still needed: ${missing.map(m => m[1].toLowerCase()).join(', ')}.${washing ? ` ${washing} in the wash.` : ''}`,
       missing.map(([s, l]) => button(`Add ${l.toLowerCase()}`, () => addSheet({ category: { top: 'tops', bottom: 'bottoms', shoes: 'shoes' }[s] }), 'primary'))),
     list,
   ];
@@ -78,6 +79,7 @@ export default async function mix() {
       h('ul', { class: 'slots' }, SLOTS.filter(([s]) => pools[s].length).map(s => slot(s, pools[s[0]], byId))),
       h('div', { class: 'mixside' },
         h('p', { class: 'verdict' }, rating < -5 ? 'Loud. Two strong colours are fighting.' : rating < 0 ? 'Bold, but it can work.' : 'Colours sit well together.'),
+        washing > 0 && h('p', { class: 'hint' }, `${washing} in the wash, left out.`),
         chips('Occasion', 'occasion', OCCASIONS, tag, v => tag = v),
         h('div', { class: 'actions mixbar' },
           button([icon('mix'), 'Shuffle'], () => { shuffle(pools); refresh(); }, '', { 'data-key': 'shuffle' }),

@@ -1,4 +1,4 @@
-import { all } from './store.js';
+import { all, photoURL } from './store.js';
 import { h, icon } from './ui.js';
 
 const MAX = 1000;
@@ -15,19 +15,23 @@ export async function shrink(file) {
   return new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('Could not encode')), 'image/jpeg', 0.82));
 }
 
-const urls = new Map(); // item id -> {size, url}
+const urls = new Map(); // item id -> {key, url, own}
+const drop = v => { if (v.own) URL.revokeObjectURL(v.url); };
 export async function loadPhotos() {
   const seen = new Set();
-  for (const { id, blob } of await all('photos')) {
+  for (const record of await all('photos')) {
+    const { id, blob, asset } = record;
     seen.add(id);
+    const key = asset || blob.size;
     const old = urls.get(id);
-    if (old?.size === blob.size) continue;
-    if (old) URL.revokeObjectURL(old.url);
-    urls.set(id, { url: URL.createObjectURL(blob), size: blob.size });
+    if (old?.key === key) continue;
+    if (old) drop(old);
+    const remote = photoURL(record);
+    urls.set(id, { key, url: remote || URL.createObjectURL(blob), own: !remote });
   }
-  for (const [id, v] of urls) if (!seen.has(id)) { URL.revokeObjectURL(v.url); urls.delete(id); }
+  for (const [id, v] of urls) if (!seen.has(id)) { drop(v); urls.delete(id); }
 }
-export const forgetPhotos = () => { urls.forEach(v => URL.revokeObjectURL(v.url)); urls.clear(); };
+export const forgetPhotos = () => { urls.forEach(drop); urls.clear(); };
 export function picture(item, alt = '') {
   const url = item && urls.get(item.id)?.url;
   return url ? h('img', { class: 'pic', src: url, alt })

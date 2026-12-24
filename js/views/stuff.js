@@ -1,8 +1,8 @@
-import { all, getMeta, setMeta } from '../store.js';
+import { all, getMeta, setMeta, remote } from '../store.js';
 import { CATEGORIES, CONDITIONS, COLOURS, catName, colour } from '../data.js';
 import { h, button, iconButton, select, empty, sheet, refresh, icon } from '../ui.js';
 import { picture } from '../photo.js';
-import { addSheet, itemForm, itemName, ageText, wear, stale, removeItem, today } from '../items.js';
+import { addSheet, itemForm, itemName, ageText, wear, stale, removeItem, today, setWash, badFit, FITS } from '../items.js';
 import { exportBackup } from '../backup.js';
 
 const f = { cat: 'shoes', colour: '', condition: '', stale: false };
@@ -10,7 +10,7 @@ const date = s => new Date(`${s}T12:00`).toLocaleDateString('en-AU', { day: 'num
 
 function details(item) {
   const rows = [['Category', catName(item.category)], ['Colour', colour(item.colour)?.[0].replace(/^./, c => c.toUpperCase())], ['Age', ageText(item)],
-    ['Condition', CONDITIONS.find(x => x[0] === item.condition)?.[1]], ['Brand', item.brand], ['Size', item.size],
+    ['Condition', CONDITIONS.find(x => x[0] === item.condition)?.[1]], ['Fit', FITS.find(x => x[0] === item.fit)?.[1]], ['In the wash', item.wash && 'Yes'], ['Brand', item.brand], ['Size', item.size],
     ['Price', item.price != null && `$${item.price}`], ['Worn', item.wears ? `${item.wears} time${item.wears > 1 ? 's' : ''}, last ${date(item.lastWorn)}` : 'Not logged yet'],
     ['Notes', item.notes]];
   const s = sheet(itemName(item), [
@@ -18,6 +18,7 @@ function details(item) {
     h('dl', {}, rows.filter(r => r[1]).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
     h('div', { class: 'actions wrap' },
       button('Wore it today', () => { s.close(); wear([item]); }, 'primary'),
+      button(item.wash ? 'Clean again' : 'In the wash', () => { s.close(); setWash(item, !item.wash); }, '', { 'aria-pressed': String(!!item.wash) }),
       button('Edit', () => { s.close(); itemForm({ item }); }),
       button('Delete', () => { s.close(); removeItem(item); }, 'danger')),
   ]);
@@ -27,8 +28,11 @@ function card(item) {
   const worn = item.lastWorn === today();
   return h('li', { class: 'card' },
     h('button', { type: 'button', class: 'cardmain', onclick: () => details(item), 'data-key': `open:${item.id}` },
-      picture(item),
-      item.condition !== 'good' && h('span', { class: `badge ${item.condition}` }, item.condition === 'replace' ? 'Replace' : 'Tired'),
+      h('span', { class: item.wash ? 'washed' : '' }, picture(item)),
+      h('span', { class: 'badges' },
+        item.condition !== 'good' && h('span', { class: `badge ${item.condition}` }, item.condition === 'replace' ? 'Replace' : 'Tired'),
+        badFit(item) && h('span', { class: 'badge tired' }, item.fit === 'tight' ? 'Tight' : 'Loose'),
+        item.wash && h('span', { class: 'badge' }, 'In the wash')),
       h('span', { class: 'cardtext' }, h('strong', {}, itemName(item)),
         h('small', {}, [ageText(item), item.wears ? `worn ${item.wears}×` : ''].filter(Boolean).join(' · ') || '\u00a0'))),
     iconButton('check', worn ? `${itemName(item)}: worn today` : `Wore ${itemName(item)} today`, () => wear([item]), `wore ${worn ? 'on' : ''}`, { 'data-key': `wore:${item.id}` }));
@@ -39,7 +43,7 @@ async function backupBanner(items) {
   const [last, snooze] = [await getMeta('lastBackup', 0), await getMeta('snooze', 0)];
   if (Date.now() - last < 30 * 864e5 || Date.now() < snooze) return null;
   return h('aside', { class: 'banner' },
-    h('p', {}, h('strong', {}, last ? 'Your last backup is over a month old. ' : 'No backup yet. '), 'This wardrobe only exists on this device.'),
+    h('p', {}, h('strong', {}, last ? 'Your last backup is over a month old. ' : 'No backup yet. '), remote ? 'Export one so you have your own copy.' : 'This wardrobe only exists on this device.'),
     h('div', { class: 'actions' },
       button('Back up now', async () => { await exportBackup(); refresh(); }, 'small'),
       button('Later', async () => { await setMeta('snooze', Date.now() + 7 * 864e5); refresh(); }, 'small ghost')));
